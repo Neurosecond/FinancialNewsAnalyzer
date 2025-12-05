@@ -1,5 +1,12 @@
 ﻿using FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Application.Common.Interfaces;
 using FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Domain.Agents;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Telegram.Bot;
+using Telegram.Bot.Exceptions;
+using Telegram.Bot.Types;
+using Telegram.Bot.Types.Enums;
 
 namespace FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Infrastructure.Telegram;
 
@@ -9,79 +16,129 @@ public class TelegramBotService : BackgroundService
     private readonly IMetaAgent _metaAgent;
     private readonly IHistoryRepository _historyRepository;
     private readonly ILogger<TelegramBotService> _logger;
+    private readonly TelegramSettings _settings;
+
+    private int _lastUpdateId = 0;
 
     public TelegramBotService(
-        IConfiguration configuration,
+        IOptions<TelegramSettings> settings,
         IMetaAgent metaAgent,
         IHistoryRepository historyRepository,
         ILogger<TelegramBotService> logger)
     {
-        var botToken = configuration["Telegram:BotToken"]
-            ?? throw new ArgumentException("Telegram bot token not configured");
-
-        _botClient = new TelegramBotClient(botToken);
+        _settings = settings.Value;
         _metaAgent = metaAgent;
         _historyRepository = historyRepository;
         _logger = logger;
+
+        _botClient = new TelegramBotClient(_settings.BotToken);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _logger.LogInformation("Telegram Bot Service запущен");
 
-        var offset = 0;
+        // Устанавливаем webhook или используем polling
+        if (!string.IsNullOrEmpty(_settings.WebhookUrl))
+        {
+            await SetWebhookAsync(stoppingToken);
+        }
+        else
+        {
+            await PollingAsync(stoppingToken);
+        }
+    }
 
-        while (!stoppingToken.IsCancellationRequested)
+    private async Task SetWebhookAsync(CancellationToken ct)
+    {
+        try
+        {
+            await _botClient.SetWebhookAsync(
+                url: _settings.WebhookUrl,
+                allowedUpdates: Array.Empty<UpdateType>(),
+                cancellationToken: ct);
+
+            _logger.LogInformation("Webhook установлен: {WebhookUrl}", _settings.WebhookUrl);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Ошибка установки webhook");
+        }
+    }
+
+    private async Task PollingAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
         {
             try
             {
                 var updates = await _botClient.GetUpdatesAsync(
-                    offset,
+                    offset: _lastUpdateId + 1,
+                    limit: 100,
                     timeout: 30,
-                    cancellationToken: stoppingToken);
+                    allowedUpdates: null,
+                    cancellationToken: ct);
 
                 foreach (var update in updates)
                 {
-                    offset = update.Id + 1;
-
-                    if (update.Message is { } message)
-                    {
-                        _ = Task.Run(() => ProcessMessageAsync(message, stoppingToken), stoppingToken);
-                    }
+                    _lastUpdateId = update.Id;
+                    await ProcessUpdateAsync(update, ct);
                 }
+
+                // Пауза между опросами
+                await Task.Delay(1000, ct);
+            }
+            catch (ApiRequestException ex)
+            {
+                _logger.LogError(ex, "Telegram API ошибка: {ErrorCode}", ex.ErrorCode);
+                await Task.Delay(5000, ct);
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Ошибка в Telegram Bot Service");
-                await Task.Delay(5000, stoppingToken);
+                _logger.LogError(ex, "Ошибка в Telegram polling");
+                await Task.Delay(5000, ct);
             }
+        }
+    }
+
+    private async Task ProcessUpdateAsync(Update update, CancellationToken ct)
+    {
+        try
+        {
+            if (update.Message is { } message)
+            {
+                await ProcessMessageAsync(message, ct);
+            }
+            else if (update.CallbackQuery is { } callbackQuery)
+            {
+                await ProcessCallbackQueryAsync(callbackQuery, ct);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Ошибка обработки update");
         }
     }
 
     private async Task ProcessMessageAsync(Message message, CancellationToken ct)
     {
-        try
-        {
-            _logger.LogInformation(
-                "Получено сообщение от {UserId}: {Text}",
-                message.From?.Id,
-                message.Text);
+        _logger.LogInformation(
+            "Получено сообщение от {UserId}: {Text}",
+            message.From?.Id,
+            message.Text);
 
-            // Проверка команды
-            if (message.Text?.StartsWith("/") == true)
-            {
-                await ProcessCommandAsync(message, ct);
-                return;
-            }
+        if (string.IsNullOrEmpty(message.Text))
+            return;
 
-            // Анализ произвольного запроса
-            await ProcessAnalysisRequestAsync(message, ct);
-        }
-        catch (Exception ex)
+        // Проверка команды
+        if (message.Text.StartsWith("/"))
         {
-            _logger.LogError(ex, "Ошибка обработки сообщения");
-            await SendMessageAsync(message.Chat.Id, "❌ Произошла ошибка при обработке запроса.", ct);
+            await ProcessCommandAsync(message, ct);
+            return;
         }
+
+        // Анализ произвольного запроса
+        await ProcessAnalysisRequestAsync(message, ct);
     }
 
     private async Task ProcessCommandAsync(Message message, CancellationToken ct)
@@ -95,7 +152,7 @@ public class TelegramBotService : BackgroundService
                 break;
 
             case "/help":
-                await SendHelpMessageAsync(message.Chat.Id, ct);
+                await SendHelpMessageAsync(message.Chat.Id, ct); // ← Создадим этот метод
                 break;
 
             case "/analyze":
@@ -108,7 +165,7 @@ public class TelegramBotService : BackgroundService
                 break;
 
             case "/history":
-                await SendHistoryCommandAsync(message, ct);
+                await SendHistoryCommandAsync(message, ct); // ← Создадим этот метод
                 break;
 
             default:
@@ -170,47 +227,43 @@ public class TelegramBotService : BackgroundService
         }
     }
 
-    private async Task SendAnalysisResultAsync(
-        long chatId,
-        AgentResponse response,
-        CancellationToken ct)
+    // ДОБАВЛЯЕМ недостающие методы:
+    private async Task SendHelpMessageAsync(long chatId, CancellationToken ct)
     {
-        // Форматирование ответа для Telegram
-        var formattedResponse = FormatForTelegram(response);
+        var helpText = """
+            🤖 *Помощь по командам*
+            
+            *Основные команды:*
+            /start - Начало работы
+            /help - Эта справка
+            /analyze - Анализ актива
+            /history - История анализов
+            
+            *Формат запроса для анализа:*
+            `ТИКЕР ваш вопрос`
+            
+            *Примеры:*
+            `AAPL Какие новости за неделю?`
+            `TSLA Как новости влияют на цену?`
+            `NVDA Какие риски для акций?`
+            
+            *Поддерживаемые тикеры:* 
+            AAPL, MSFT, GOOGL, AMZN, TSLA, META, NVDA и другие
+            
+            *Примечание:* 
+            Анализ может занять несколько секунд.
+            """;
 
-        // Отправка основного сообщения
-        await SendMessageAsync(chatId, formattedResponse, ct, parseMode: ParseMode.Markdown);
-
-        // Если есть дополнительные данные, отправляем их отдельными сообщениями
-        if (response.Metadata.TryGetValue("agent_responses_count", out var agentCount))
-        {
-            await SendMessageAsync(chatId,
-                $"📋 _Использовано агентов: {agentCount}_",
-                ct, parseMode: ParseMode.Markdown);
-        }
+        await SendMessageAsync(chatId, helpText, ct, parseMode: ParseMode.Markdown);
     }
 
-    private string FormatForTelegram(AgentResponse response)
+    private async Task SendHistoryCommandAsync(Message message, CancellationToken ct)
     {
-        // Упрощаем форматирование для Telegram
-        var content = response.Content
-            .Replace("**", "*") // Markdown bold to italic for better readability
-            .Replace("🎯", "🎯 *")
-            .Replace("📊", "\n📊 *")
-            .Replace("💡", "\n💡 *")
-            .Replace("📈", "\n📈 *")
-            .Replace("⏱️", "\n⏱️ *")
-            .Replace("🔍", "\n🔍 *")
-            .Replace("⚠️", "\n⚠️ *")
-            .Replace("✅", "\n✅ *");
-
-        // Ограничиваем длину для Telegram (ограничение 4096 символов)
-        if (content.Length > 4000)
-        {
-            content = content[..4000] + "\n\n... (сообщение сокращено)";
-        }
-
-        return content;
+        await SendMessageAsync(message.Chat.Id,
+            "📜 Для просмотра истории укажите тикер.\n" +
+            "Например: `/history AAPL`\n" +
+            "Или укажите период: `/history AAPL 7` (за 7 дней)",
+            ct, parseMode: ParseMode.Markdown);
     }
 
     private async Task SendWelcomeMessageAsync(long chatId, CancellationToken ct)
@@ -240,16 +293,17 @@ public class TelegramBotService : BackgroundService
         long chatId,
         string text,
         CancellationToken ct,
-        ParseMode? parseMode = null)
+        ParseMode? parseMode = null,
+        bool disableWebPagePreview = true)
     {
         try
         {
             return await _botClient.SendTextMessageAsync(
-                chatId,
-                text,
+                chatId: chatId,
+                text: text,
                 parseMode: parseMode,
-                cancellationToken: ct,
-                disableWebPagePreview: true);
+                disableWebPagePreview: disableWebPagePreview,
+                cancellationToken: ct);
         }
         catch (Exception ex)
         {
@@ -257,4 +311,55 @@ public class TelegramBotService : BackgroundService
             return null;
         }
     }
+
+    private async Task ProcessCallbackQueryAsync(CallbackQuery callbackQuery, CancellationToken ct)
+    {
+        // Обработка callback-запросов (кнопки)
+        await _botClient.AnswerCallbackQueryAsync(
+            callbackQueryId: callbackQuery.Id,
+            text: "Обработка...",
+            cancellationToken: ct);
+    }
+
+    private async Task SendAnalysisResultAsync(
+        long chatId,
+        AgentResponse response,
+        CancellationToken ct)
+    {
+        var formattedResponse = FormatForTelegram(response);
+        await SendMessageAsync(chatId, formattedResponse, ct, parseMode: ParseMode.Markdown);
+    }
+
+    private string FormatForTelegram(AgentResponse response)
+    {
+        var content = response.Content
+            .Replace("**", "*") // Markdown bold to italic
+            .Replace("```", "`"); // Code blocks to inline code
+
+        // Ограничиваем длину
+        if (content.Length > 4000)
+        {
+            content = content[..4000] + "\n\n... (сообщение сокращено)";
+        }
+
+        return content;
+    }
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("Telegram Bot Service останавливается");
+
+        if (!string.IsNullOrEmpty(_settings.WebhookUrl))
+        {
+            await _botClient.DeleteWebhookAsync(cancellationToken: cancellationToken);
+        }
+
+        await base.StopAsync(cancellationToken);
+    }
+}
+
+public class TelegramSettings
+{
+    public string BotToken { get; set; } = string.Empty;
+    public string WebhookUrl { get; set; } = string.Empty;
 }

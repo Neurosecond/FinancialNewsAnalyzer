@@ -1,4 +1,7 @@
-﻿using System.Text.Json;
+﻿using FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Application.Common.Interfaces;
+using FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Domain.Agents;
+using StackExchange.Redis;
+using System.Text.Json;
 
 namespace FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Infrastructure.Redis;
 
@@ -6,6 +9,11 @@ public class RedisHistoryRepository : IHistoryRepository
 {
     private readonly IDatabase _redisDatabase;
     private readonly ILogger<RedisHistoryRepository> _logger;
+    private readonly JsonSerializerOptions _jsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
 
     public RedisHistoryRepository(
         IConnectionMultiplexer redisConnection,
@@ -20,7 +28,7 @@ public class RedisHistoryRepository : IHistoryRepository
         try
         {
             var key = $"analysis:history:{requestId}";
-            var serializedHistory = JsonSerializer.Serialize(history);
+            var serializedHistory = JsonSerializer.Serialize(history, _jsonOptions);
 
             await _redisDatabase.StringSetAsync(
                 key,
@@ -32,7 +40,7 @@ public class RedisHistoryRepository : IHistoryRepository
             await _redisDatabase.SortedSetAddAsync(
                 sortedSetKey,
                 requestId,
-                history.Timestamp.ToUnixTimeSeconds());
+                ToUnixTimeSeconds(history.Timestamp));
 
             // Ограничиваем количество записей (последние 1000)
             await _redisDatabase.SortedSetRemoveRangeByRankAsync(sortedSetKey, 0, -1001);
@@ -56,7 +64,9 @@ public class RedisHistoryRepository : IHistoryRepository
             if (serializedHistory.IsNullOrEmpty)
                 return null;
 
-            return JsonSerializer.Deserialize<AnalysisHistory>(serializedHistory!);
+            // Явно указываем тип string для десериализации
+            var historyJson = serializedHistory.ToString();
+            return JsonSerializer.Deserialize<AnalysisHistory>(historyJson, _jsonOptions);
         }
         catch (Exception ex)
         {
@@ -110,7 +120,10 @@ public class RedisHistoryRepository : IHistoryRepository
 
             await foreach (var key in server.KeysAsync(pattern: pattern))
             {
-                keys.Add(key!);
+                // if (key.HasValue)
+                {
+                    keys.Add(key.ToString()!);
+                }
             }
 
             var histories = new List<AnalysisHistory>();
@@ -120,7 +133,8 @@ public class RedisHistoryRepository : IHistoryRepository
                 var historyJson = await _redisDatabase.StringGetAsync(key);
                 if (!historyJson.IsNullOrEmpty)
                 {
-                    var history = JsonSerializer.Deserialize<AnalysisHistory>(historyJson!);
+                    var historyJsonString = historyJson.ToString();
+                    var history = JsonSerializer.Deserialize<AnalysisHistory>(historyJsonString, _jsonOptions);
                     if (history != null &&
                         history.Symbol == symbol &&
                         history.Recommendation.Action.ToString() == recommendation &&
@@ -141,5 +155,10 @@ public class RedisHistoryRepository : IHistoryRepository
             _logger.LogError(ex, "Ошибка поиска по рекомендациям");
             return new List<AnalysisHistory>();
         }
+    }
+
+    private static long ToUnixTimeSeconds(DateTime date)
+    {
+        return new DateTimeOffset(date).ToUnixTimeSeconds();
     }
 }

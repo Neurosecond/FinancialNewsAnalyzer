@@ -1,4 +1,7 @@
-﻿using System.Text.Json;
+﻿using FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Application.Common.Interfaces;
+using FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Infrastructure.Persistence;
+using System.Text;
+using System.Text.Json;
 
 namespace FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Domain.Agents;
 
@@ -32,7 +35,7 @@ public class VectorAgent : AgentBase, IVectorAgent
                 cancellationToken);
 
             // Шаг 2: Поиск релевантных новостей
-            var similarNews = await _vectorRepository.FindSimilarNewsAsync(
+            var similarNews = await FindSimilarNewsAsync(
                 queryEmbedding,
                 request.Symbol,
                 limit: 20,
@@ -72,6 +75,15 @@ public class VectorAgent : AgentBase, IVectorAgent
         }
     }
 
+    public async Task<List<NewsArticle>> FindSimilarNewsAsync(
+        float[] queryEmbedding,
+        string symbol,
+        int limit,
+        CancellationToken ct)
+    {
+        return await _vectorRepository.FindSimilarNewsAsync(queryEmbedding, symbol, limit, ct);
+    }
+
     private async Task<NewsAnalysis> AnalyzeNewsClustersAsync(
         List<NewsArticle> news,
         string userQuery,
@@ -80,30 +92,28 @@ public class VectorAgent : AgentBase, IVectorAgent
         var newsText = string.Join("\n", news.Select(n =>
             $"- {n.PublishedAt:yyyy-MM-dd}: {n.Title}. {n.Summary}"));
 
-        var prompt = $"""
-            Проанализируй следующие новости и сгруппируй их по темам:
-            
-            Новости:
-            {newsText}
-            
-            Запрос пользователя: "{userQuery}"
-            
-            Сформируй анализ в формате JSON:
-            {{
-                "main_themes": [
-                    {{
-                        "theme": string,
-                        "sentiment": "positive" | "negative" | "neutral",
-                        "news_count": number,
-                        "key_points": string[]
-                    }}
-                ],
-                "overall_sentiment": "positive" | "negative" | "neutral",
-                "sentiment_score": number,
-                "key_entities": string[],
-                "timeline_pattern": string
-            }}
-            """;
+        var prompt = @"Проанализируй следующие новости и сгруппируй их по темам:
+
+Новости:
+" + newsText + @"
+
+Запрос пользователя: """ + userQuery + @"""
+
+Сформируй анализ в формате JSON:
+{
+    ""main_themes"": [
+        {
+            ""theme"": string,
+            ""sentiment"": ""positive"" | ""negative"" | ""neutral"",
+            ""news_count"": number,
+            ""key_points"": string[]
+        }
+    ],
+    ""overall_sentiment"": ""positive"" | ""negative"" | ""neutral"",
+    ""sentiment_score"": number,
+    ""key_entities"": string[],
+    ""timeline_pattern"": string
+}";
 
         var analysisJson = await _llmService.GetJsonResponseAsync(prompt, ct);
         return JsonSerializer.Deserialize<NewsAnalysis>(analysisJson)!;
@@ -126,43 +136,41 @@ public class VectorAgent : AgentBase, IVectorAgent
             })
             .ToList();
 
-        var prompt = $"""
-            Найди корреляции и паттерны в новостях для {symbol}:
-            
-            Статистика по дням:
-            {JsonSerializer.Serialize(newsByDay.Take(5))}
-            
-            Всего дней: {newsByDay.Count}
-            Всего новостей: {news.Count}
-            
-            Проанализируй:
-            1. Цикличность новостного потока
-            2. Связь между количеством новостей и тональностью
-            3. Паттерны по дням недели/месяца
-            4. Влияние определенных тем на общий настрой
-            
-            Ответ в формате JSON:
-            {{
-                "patterns": [
-                    {{
-                        "pattern_type": string,
-                        "description": string,
-                        "confidence": number,
-                        "examples": string[]
-                    }}
-                ],
-                "correlations": [
-                    {{
-                        "factor_a": string,
-                        "factor_b": string,
-                        "correlation_strength": number,
-                        "interpretation": string
-                    }}
-                ],
-                "insights": string[],
-                "anomalies": string[]
-            }}
-            """;
+        var prompt = @"Найди корреляции и паттерны в новостях для " + symbol + @":
+
+Статистика по дням:
+" + JsonSerializer.Serialize(newsByDay.Take(5)) + @"
+
+Всего дней: " + newsByDay.Count + @"
+Всего новостей: " + news.Count + @"
+
+Проанализируй:
+1. Цикличность новостного потока
+2. Связь между количеством новостей и тональностью
+3. Паттерны по дням недели/месяца
+4. Влияние определенных тем на общий настрой
+
+Ответ в формате JSON:
+{
+    ""patterns"": [
+        {
+            ""pattern_type"": string,
+            ""description"": string,
+            ""confidence"": number,
+            ""examples"": string[]
+        }
+    ],
+    ""correlations"": [
+        {
+            ""factor_a"": string,
+            ""factor_b"": string,
+            ""correlation_strength"": number,
+            ""interpretation"": string
+        }
+    ],
+    ""insights"": string[],
+    ""anomalies"": string[]
+}";
 
         var correlationsJson = await _llmService.GetJsonResponseAsync(prompt, ct);
         return JsonSerializer.Deserialize<CorrelationAnalysis>(correlationsJson)!;
@@ -174,28 +182,26 @@ public class VectorAgent : AgentBase, IVectorAgent
         string userQuery,
         CancellationToken ct)
     {
-        var prompt = $"""
-            На основе анализа новостей и корреляций сформулируй рыночные гипотезы:
-            
-            Анализ новостей:
-            {JsonSerializer.Serialize(newsAnalysis.MainThemes.Take(3))}
-            
-            Корреляции:
-            {JsonSerializer.Serialize(correlations.Patterns.Take(3))}
-            
-            Запрос пользователя: "{userQuery}"
-            
-            Сгенерируй 3-5 конкретных проверяемых гипотез в формате JSON:
-            [
-                {{
-                    "hypothesis": string,
-                    "confidence": number,
-                    "evidence": string[],
-                    "testable_prediction": string,
-                    "timeframe": string
-                }}
-            ]
-            """;
+        var prompt = @"На основе анализа новостей и корреляций сформулируй рыночные гипотезы:
+
+Анализ новостей:
+" + JsonSerializer.Serialize(newsAnalysis.MainThemes.Take(3)) + @"
+
+Корреляции:
+" + JsonSerializer.Serialize(correlations.Patterns.Take(3)) + @"
+
+Запрос пользователя: """ + userQuery + @"""
+
+Сгенерируй 3-5 конкретных проверяемых гипотез в формате JSON:
+[
+    {
+        ""hypothesis"": string,
+        ""confidence"": number,
+        ""evidence"": string[],
+        ""testable_prediction"": string,
+        ""timeframe"": string
+    }
+]";
 
         var hypothesesJson = await _llmService.GetJsonResponseAsync(prompt, ct);
         return JsonSerializer.Deserialize<List<MarketHypothesis>>(hypothesesJson)!;
@@ -218,32 +224,46 @@ public class VectorAgent : AgentBase, IVectorAgent
             ["key_entities"] = newsAnalysis.KeyEntities
         };
 
-        var content = $"""
-            🔍 **Векторный анализ новостей**
-            
-            📰 **Обработано новостей:** {news.Count}
-            
-            🎭 **Основные темы:**
-            {string.Join("\n", newsAnalysis.MainThemes.Select((t, i) =>
-                $"{i + 1}. **{t.Theme}** ({t.Sentiment}, {t.NewsCount} новостей)\n" +
-                $"   Ключевые пункты: {string.Join(", ", t.KeyPoints.Take(3))}"))}
-            
-            📊 **Общая тональность:** {newsAnalysis.OverallSentiment} (оценка: {newsAnalysis.SentimentScore:F2})
-            
-            🔗 **Обнаруженные паттерны:**
-            {string.Join("\n", correlations.Patterns.Select((p, i) =>
-                $"{i + 1}. **{p.PatternType}**: {p.Description} (уверенность: {p.Confidence}%)"))}
-            
-            💡 **Рыночные гипотезы:**
-            {string.Join("\n", hypotheses.Select((h, i) =>
-                $"{i + 1}. **{h.Hypothesis}**\n" +
-                $"   Уверенность: {h.Confidence}%\n" +
-                $"   Предсказание: {h.TestablePrediction}\n" +
-                $"   Срок: {h.Timeframe}"))}
-            
-            🎯 **Ключевые сущности:** {string.Join(", ", newsAnalysis.KeyEntities)}
-            """;
+        var content = new StringBuilder();
+        content.AppendLine("🔍 **Векторный анализ новостей**");
+        content.AppendLine();
+        content.AppendLine($"📰 **Обработано новостей:** {news.Count}");
+        content.AppendLine();
+        content.AppendLine("🎭 **Основные темы:**");
 
-        return CreateResponse(content, metadata, AgentResponseType.Analysis);
+        for (int i = 0; i < newsAnalysis.MainThemes.Count; i++)
+        {
+            var theme = newsAnalysis.MainThemes[i];
+            content.AppendLine($"{i + 1}. **{theme.Theme}** ({theme.Sentiment}, {theme.NewsCount} новостей)");
+            content.AppendLine($"   Ключевые пункты: {string.Join(", ", theme.KeyPoints.Take(3))}");
+        }
+
+        content.AppendLine();
+        content.AppendLine($"📊 **Общая тональность:** {newsAnalysis.OverallSentiment} (оценка: {newsAnalysis.SentimentScore:F2})");
+        content.AppendLine();
+        content.AppendLine("🔗 **Обнаруженные паттерны:**");
+
+        for (int i = 0; i < correlations.Patterns.Count; i++)
+        {
+            var pattern = correlations.Patterns[i];
+            content.AppendLine($"{i + 1}. **{pattern.PatternType}**: {pattern.Description} (уверенность: {pattern.Confidence}%)");
+        }
+
+        content.AppendLine();
+        content.AppendLine("💡 **Рыночные гипотезы:**");
+
+        for (int i = 0; i < hypotheses.Count; i++)
+        {
+            var hypothesis = hypotheses[i];
+            content.AppendLine($"{i + 1}. **{hypothesis.Hypothesis}**");
+            content.AppendLine($"   Уверенность: {hypothesis.Confidence}%");
+            content.AppendLine($"   Предсказание: {hypothesis.TestablePrediction}");
+            content.AppendLine($"   Срок: {hypothesis.Timeframe}");
+        }
+
+        content.AppendLine();
+        content.AppendLine($"🎯 **Ключевые сущности:** {string.Join(", ", newsAnalysis.KeyEntities)}");
+
+        return CreateResponse(content.ToString(), metadata, AgentResponseType.Analysis);
     }
 }

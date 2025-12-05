@@ -1,9 +1,9 @@
 ﻿using FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Api.Extensions;
 using FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Api.HealthChecks;
 using FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Api.Middleware;
-using FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Application;
 using FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Application.Common.Interfaces;
 using FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Infrastructure;
+using FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Infrastructure.Persistence;
 using FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Infrastructure.Redis;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -16,16 +16,17 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Configuration
     .SetBasePath(Directory.GetCurrentDirectory())
     .AddJsonFile("appsettings.json", optional: false, reloadOnChange: true)
-    .AddJsonFile($"appsettings.{builder.Environment.EnvironmentName}.json", optional: true, reloadOnChange: true)
-    .AddEnvironmentVariables()
-    .AddUserSecrets<Program>(); // Для локальной разработки
+    .AddJsonFile($"appsettings.{builder.Environment.EnvironmentName}.json", optional: true)
+    .AddEnvironmentVariables();
 
 // Настройка Serilog
 Log.Logger = new LoggerConfiguration()
-    .ReadFrom.Configuration(builder.Configuration) // Важно: читаем из конфигурации
+    .ReadFrom.Configuration(builder.Configuration)
     .Enrich.FromLogContext()
     .Enrich.WithProperty("Application", "FinancialNewsAnalyzer.Api")
     .Enrich.WithProperty("Environment", builder.Environment.EnvironmentName)
+    .WriteTo.Console()
+    .WriteTo.File("logs/financial-news-analyzer-.log", rollingInterval: RollingInterval.Day)
     .CreateLogger();
 
 builder.Host.UseSerilog();
@@ -43,7 +44,7 @@ try
         });
 
     builder.Services.AddEndpointsApiExplorer();
-
+    
     // Swagger
     builder.Services.AddSwaggerGen(c =>
     {
@@ -58,56 +59,49 @@ try
                 Email = "dev@financial-analyzer.com"
             }
         });
-
-        c.EnableAnnotations();
-        c.IncludeXmlComments(Path.Combine(AppContext.BaseDirectory, "FinancialNewsAnalyzer.Api.xml"));
+        
+        // Убрали EnableAnnotations, так как нет пакета
+        // c.EnableAnnotations();
+        
+        // Включаем XML комментарии если есть
+        var xmlFile = $"{System.Reflection.Assembly.GetExecutingAssembly().GetName().Name}.xml";
+        var xmlPath = Path.Combine(AppContext.BaseDirectory, xmlFile);
+        if (File.Exists(xmlPath))
+        {
+            c.IncludeXmlComments(xmlPath);
+        }
     });
 
-    // Health Checks
+    // Health Checks (упрощенная версия)
+    builder.Services.AddHealthChecks()
+        .AddCheck<ApplicationHealthCheck>("application_health");
+    
+    // Проверяем Redis только если строка подключения есть
     var redisConnectionString = builder.Configuration.GetConnectionString("Redis");
-
-    var healthCheckBuilder = builder.Services.AddHealthChecks();
-
-    if (!string.IsNullOrEmpty(redisConnectionString))
+    if (!string.IsNullOrEmpty(redisConnectionString) && redisConnectionString != "localhost:6379")
     {
-        healthCheckBuilder.AddRedis(redisConnectionString, "Redis",
-            HealthStatus.Degraded,
-            timeout: TimeSpan.FromSeconds(5));
+        builder.Services.AddHealthChecks()
+            .AddRedis(redisConnectionString, name: "redis");
     }
     else
     {
-        Log.Warning("Redis connection string not found, skipping Redis health check");
-    }
-
-    // Добавляем проверку состояния приложения
-    healthCheckBuilder.AddCheck<ApplicationHealthCheck>("application_health");
-
-    // Для разработки добавляем базовые проверки
-    if (builder.Environment.IsDevelopment())
-    {
-        healthCheckBuilder.AddCheck("development_health", () =>
-            HealthCheckResult.Healthy("Development environment"));
+        Log.Warning("Redis connection string not configured or using default. Skipping Redis health check.");
     }
 
     // CORS
     builder.Services.AddCors(options =>
     {
-        options.AddPolicy("AllowLocalhost", policy =>
+        options.AddPolicy("AllowAll", policy =>
         {
-            policy.WithOrigins("http://localhost:3000", "http://localhost:5000")
+            policy.AllowAnyOrigin()
                   .AllowAnyMethod()
-                  .AllowAnyHeader()
-                  .AllowCredentials();
+                  .AllowAnyHeader();
         });
     });
 
     // Регистрация слоев приложения
     builder.Services.AddApplication(); // Application layer
     builder.Services.AddInfrastructure(builder.Configuration); // Infrastructure layer
-
-    // Глобальная обработка ошибок
-    builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
-    builder.Services.AddProblemDetails();
 
     var app = builder.Build();
 
@@ -119,20 +113,17 @@ try
         {
             c.SwaggerEndpoint("/swagger/v1/swagger.json", "Financial News Analyzer v1");
             c.RoutePrefix = "swagger";
-            c.DisplayRequestDuration();
         });
-
+        
         app.UseDeveloperExceptionPage();
     }
 
     app.UseHttpsRedirection();
-    app.UseCors("AllowLocalhost");
-
-    app.UseAuthentication();
+    app.UseCors("AllowAll");
     app.UseAuthorization();
-
+    
     app.MapControllers();
-
+    
     // Health check endpoint
     app.MapHealthChecks("/health", new HealthCheckOptions
     {
@@ -147,31 +138,53 @@ try
                     name = e.Key,
                     status = e.Value.Status.ToString(),
                     description = e.Value.Description,
-                    duration = e.Value.Duration.ToString(),
-                    exception = e.Value.Exception?.Message
+                    duration = e.Value.Duration.ToString()
                 }),
-                totalDuration = report.TotalDuration.ToString()
+                totalDuration = report.TotalDuration.ToString(),
+                timestamp = DateTime.UtcNow
             };
-
-            await context.Response.WriteAsync(JsonSerializer.Serialize(response,
+            
+            await context.Response.WriteAsync(JsonSerializer.Serialize(response, 
                 new JsonSerializerOptions { WriteIndented = true }));
         }
     });
-
+    
     app.MapGet("/", () => Results.Redirect("/swagger"));
-
-    // Exception handling
-    app.UseExceptionHandler();
-
+    
     // Инициализация базы данных при старте (только в разработке)
     if (app.Environment.IsDevelopment())
     {
         using var scope = app.Services.CreateScope();
-        var initializer = scope.ServiceProvider.GetRequiredService<ApplicationDbContextInitializer>();
-        await initializer.InitializeAsync();
-        await initializer.SeedAsync();
+        try
+        {
+            var initializer = scope.ServiceProvider.GetRequiredService<ApplicationDbContextInitializer>();
+            await initializer.InitializeAsync();
+            await initializer.SeedAsync();
+            
+            Log.Information("Database initialized and seeded");
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "An error occurred during database initialization");
+        }
+    }
 
-        Log.Information("Database initialized and seeded");
+    // Инициализация ClickHouse при старте
+    if (app.Environment.IsDevelopment())
+    {
+        using var scope = app.Services.CreateScope();
+
+        // Инициализируем ClickHouse
+        try
+        {
+            var clickHouseService = scope.ServiceProvider.GetRequiredService<IClickHouseService>();
+            await clickHouseService.EnsureDatabaseCreatedAsync();
+            Log.Information("ClickHouse database initialized");
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Could not initialize ClickHouse database. Continuing without it.");
+        }
     }
 
     Log.Information("Financial News Analyzer API started successfully");

@@ -1,4 +1,6 @@
-﻿namespace FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Application.Common.Interfaces;
+﻿using FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Domain.Agents;
+
+namespace FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Application.Common.Interfaces;
 
 public interface IHistoryRepository
 {

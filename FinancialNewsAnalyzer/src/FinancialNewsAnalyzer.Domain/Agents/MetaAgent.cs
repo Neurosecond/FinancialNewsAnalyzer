@@ -1,9 +1,10 @@
-﻿using System.Text;
+﻿using FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Application.Common.Interfaces;
+using System.Text;
 using System.Text.Json;
 
 namespace FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Domain.Agents;
 
-public class MetaAgent : AgentBase
+public class MetaAgent : AgentBase, IMetaAgent
 {
     private readonly ISqlAgent _sqlAgent;
     private readonly IVectorAgent _vectorAgent;
@@ -78,18 +79,18 @@ public class MetaAgent : AgentBase
 
     private async Task<QueryAnalysis> AnalyzeQueryAsync(string query, CancellationToken ct)
     {
-        var prompt = $"""
+        var prompt = $$"""
             Анализируй запрос пользователя и определи, какие типы анализа требуются:
             
             Запрос: "{query}"
             
             Ответь в формате JSON:
-            {{
+            {
                 "requires_sql_analysis": boolean, // true для запросов про данные, статистику, котировки
                 "requires_vector_analysis": boolean, // true для запросов про новости, семантику, контекст
                 "primary_intent": string, // "price_analysis", "news_analysis", "correlation", "prediction"
                 "confidence_score": number
-            }}
+            }
             
             Примеры:
             - "Какая динамика AAPL за последний месяц?" → SQL анализ
@@ -119,7 +120,7 @@ public class MetaAgent : AgentBase
             contextBuilder.AppendLine();
         }
 
-        var prompt = $"""
+        var prompt = $$"""
             Ты — старший финансовый аналитик. На основе отчетов специалистов сделай сводный анализ:
             
             {contextBuilder}
@@ -131,14 +132,14 @@ public class MetaAgent : AgentBase
             4. Среднесрочная перспектива (1-4 недели)
             
             Ответ в формате JSON:
-            {{
+            {
                 "key_factors": string[],
                 "risks": string[],
                 "opportunities": string[],
                 "short_term_outlook": string,
                 "medium_term_outlook": string,
                 "analysis_confidence": number
-            }}
+            }
             """;
 
         var resultJson = await _llmService.GetJsonResponseAsync(prompt, ct);
@@ -149,7 +150,7 @@ public class MetaAgent : AgentBase
         FinalAnalysis analysis,
         CancellationToken ct)
     {
-        var prompt = $"""
+        var prompt = $$"""
             На основе анализа дай торговую рекомендацию:
             
             Анализ:
@@ -160,18 +161,18 @@ public class MetaAgent : AgentBase
             - Среднесрочная перспектива: {analysis.MediumTermOutlook}
             
             Дай рекомендацию в формате JSON:
-            {{
+            {
                 "action": "BUY" | "SELL" | "HOLD",
                 "confidence": number, // 0-100
                 "reasoning": string,
-                "price_targets": {{
+                "price_targets": {
                     "short_term": number,
                     "medium_term": number
-                }},
+                },
                 "stop_loss": number,
                 "take_profit": number,
                 "time_horizon": "short" | "medium" | "long"
-            }}
+            }
             """;
 
         var recommendationJson = await _llmService.GetJsonResponseAsync(prompt, ct);
