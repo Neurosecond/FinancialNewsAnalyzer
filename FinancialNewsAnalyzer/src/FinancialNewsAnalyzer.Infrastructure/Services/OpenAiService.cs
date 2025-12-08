@@ -23,7 +23,7 @@ public class OpenAiService : ILlmService
         _settings = settings.Value;
         _logger = logger;
 
-        _httpClient.BaseAddress = new Uri("https://api.openai.com/v1/");
+        _httpClient.BaseAddress = new Uri("https://api.proxyapi.ru/openai/v1");
         _httpClient.DefaultRequestHeaders.Authorization =
             new AuthenticationHeaderValue("Bearer", _settings.ApiKey);
         _httpClient.DefaultRequestHeaders.Add("OpenAI-Organization", _settings.OrganizationId);

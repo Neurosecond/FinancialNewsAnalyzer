@@ -8,6 +8,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using StackExchange.Redis;
+
 
 namespace FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Infrastructure;
 
@@ -19,6 +21,9 @@ public static class DependencyInjection
     {
         // Конфигурация Qdrant
         services.Configure<QdrantSettings>(configuration.GetSection("Qdrant"));
+
+        // Redis Configuration
+        ConfigureRedis(services, configuration);
 
         // Регистрация репозиториев
         services.AddScoped<IHistoryRepository, RedisHistoryRepository>();
@@ -40,6 +45,64 @@ public static class DependencyInjection
         services.AddScoped<ApplicationDbContextInitializer>();
 
         return services;
+    }
+
+    private static void ConfigureRedis(IServiceCollection services, IConfiguration configuration)
+    {
+        var redisConnectionString = configuration.GetConnectionString("Redis");
+
+        if (!string.IsNullOrEmpty(redisConnectionString))
+        {
+            // Регистрируем ConnectionMultiplexer как синглтон
+            services.AddSingleton<IConnectionMultiplexer>(sp =>
+            {
+                var logger = sp.GetRequiredService<ILogger<ConnectionMultiplexer>>();
+
+                try
+                {
+                    logger.LogInformation("Connecting to Redis at: {ConnectionString}",
+                        redisConnectionString.Replace("password=", "password=***"));
+
+                    var connection = ConnectionMultiplexer.Connect(redisConnectionString);
+
+                    connection.ConnectionFailed += (sender, args) =>
+                    {
+                        logger.LogError(args.Exception, "Redis connection failed");
+                    };
+
+                    connection.ConnectionRestored += (sender, args) =>
+                    {
+                        logger.LogInformation("Redis connection restored");
+                    };
+
+                    connection.ErrorMessage += (sender, args) =>
+                    {
+                        logger.LogError("Redis error: {Message}", args.Message);
+                    };
+
+                    logger.LogInformation("Redis connected successfully");
+                    return connection;
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "Failed to connect to Redis");
+                    throw;
+                }
+            });
+        }
+        //else
+        //{
+        //    // Если Redis не настроен, используем InMemory реализацию
+        //    services.AddScoped<IHistoryRepository, InMemoryHistoryRepository>();
+        //    services.AddSingleton<IConnectionMultiplexer>(sp =>
+        //    {
+        //        var logger = sp.GetRequiredService<ILogger<ConnectionMultiplexer>>();
+        //        logger.LogWarning("Redis connection string not configured. Using in-memory repository.");
+
+        //        // Возвращаем мок для IConnectionMultiplexer
+        //        return new MockConnectionMultiplexer();
+        //    });
+        //}
     }
 
     private static void ConfigureLlmServices(IServiceCollection services, IConfiguration configuration)

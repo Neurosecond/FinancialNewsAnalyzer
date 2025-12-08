@@ -1,0 +1,79 @@
+﻿@namespace FinancialNewsAnalyzer.Api
+@inherits LayoutComponentBase
+@using FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Api.Services
+@using Microsoft.AspNetCore.Components.Routing
+@using MudBlazor
+
+<MudThemeProvider />
+<MudDialogProvider />
+<MudSnackbarProvider />
+
+<MudLayout>
+    <MudAppBar Elevation="1">
+        <MudIconButton Icon="@Icons.Material.Filled.Menu" Color="Color.Inherit" Edge="Edge.Start" 
+                      OnClick="@((e) => DrawerToggle())" />
+        <MudText Typo="Typo.h6" Class="ml-2">Financial News Analyzer</MudText>
+        <MudSpacer />
+        <MudIconButton Icon="@Icons.Material.Filled.Refresh" Color="Color.Inherit" 
+                      OnClick="@RefreshDashboard" />
+        <MudIconButton Icon="@Icons.Material.Filled.Settings" Color="Color.Inherit" />
+    </MudAppBar>
+    
+    <MudDrawer @bind-Open="_drawerOpen" ClipMode="DrawerClipMode.Always" Elevation="2">
+        <MudDrawerHeader>
+            <MudText Typo="Typo.h6">Navigation</MudText>
+        </MudDrawerHeader>
+        <MudNavMenu>
+            <MudNavLink Href="/" Match="NavLinkMatch.All" Icon="@Icons.Material.Filled.Dashboard">
+                Dashboard
+            </MudNavLink>
+            <MudNavLink Href="/news-loader" Icon="@Icons.Material.Filled.CloudDownload">
+                Load News
+            </MudNavLink>
+            <MudNavLink Href="/vectorization" Icon="@Icons.Material.Filled.DataArray">
+                Vectorization
+            </MudNavLink>
+            <MudNavLink Href="/agent-monitor" Icon="@Icons.Material.Filled.MonitorHeart">
+                Agent Monitor
+            </MudNavLink>
+            <MudNavLink Href="/analysis-history" Icon="@Icons.Material.Filled.History">
+                Analysis History
+            </MudNavLink>
+            <MudNavLink Href="/api/docs" Icon="@Icons.Material.Filled.Api" Target="_blank">
+                API Documentation
+            </MudNavLink>
+        </MudNavMenu>
+    </MudDrawer>
+    
+    <MudMainContent>
+        <MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="py-4">
+            @Body
+        </MudContainer>
+    </MudMainContent>
+    
+    <MudFooter>
+        <MudText Typo="Typo.caption" Class="text-center">
+            Financial News Analyzer &copy; @DateTime.Now.Year - Powered by .NET 10, LLM, and ML
+        </MudText>
+    </MudFooter>
+</MudLayout>
+
+@code {
+    private bool _drawerOpen = true;
+    
+    [Inject] private NavigationManager NavigationManager { get; set; } = default!;
+    [Inject] private ISnackbar Snackbar { get; set; } = default!;
+    [Inject] private ApiClient ApiClient { get; set; } = default!;
+    
+    private void DrawerToggle()
+    {
+        _drawerOpen = !_drawerOpen;
+    }
+    
+    private async Task RefreshDashboard()
+    {
+        Snackbar.Add("Refreshing dashboard...", Severity.Info);
+        // Здесь можно добавить логику обновления данных
+        NavigationManager.NavigateTo(NavigationManager.Uri, forceLoad: true);
+    }
+}

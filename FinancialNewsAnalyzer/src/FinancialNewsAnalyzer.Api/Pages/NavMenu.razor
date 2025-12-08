@@ -1,0 +1,21 @@
+﻿@namespace FinancialNewsAnalyzer.Api.Pages
+@using Microsoft.AspNetCore.Components.Routing
+@using MudBlazor
+
+<MudNavMenu>
+    <MudNavLink Href="/" Match="NavLinkMatch.All" Icon="@Icons.Material.Filled.Dashboard">
+        Dashboard
+    </MudNavLink>
+    <MudNavLink Href="/news-loader" Icon="@Icons.Material.Filled.CloudDownload">
+        Load News
+    </MudNavLink>
+    <MudNavLink Href="/vectorization" Icon="@Icons.Material.Filled.DataArray">
+        Vectorization
+    </MudNavLink>
+    <MudNavLink Href="/agent-monitor" Icon="@Icons.Material.Filled.MonitorHeart">
+        Agent Monitor
+    </MudNavLink>
+    <MudNavLink Href="/analysis-history" Icon="@Icons.Material.Filled.History">
+        Analysis History
+    </MudNavLink>
+</MudNavMenu>

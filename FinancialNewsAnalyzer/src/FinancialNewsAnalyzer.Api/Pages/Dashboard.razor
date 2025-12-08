@@ -1,0 +1,395 @@
+﻿@namespace FinancialNewsAnalyzer.Api.Pages
+@page "/"
+@using FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Api.Services
+@using MudBlazor
+@inject ApiClient ApiClient
+@inject SignalRService SignalRService
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@inject NavigationManager NavigationManager
+
+<MudGrid>
+    <MudItem xs="12" md="6" lg="3">
+        <MudPaper Class="pa-4" Elevation="3">
+            <MudText Typo="Typo.h6" Class="mb-2">ClickHouse Status</MudText>
+            @if (_clickHouseStatus == null)
+            {
+                <MudProgressCircular Size="Size.Small" Indeterminate Color="Color.Primary" />
+            }
+            else
+            {
+                <MudChipSet T="object">
+                    <MudChip Color="@(_clickHouseStatus.IsConnected ? Color.Success : Color.Error)" 
+                             Variant="Variant.Filled">
+                        @(_clickHouseStatus.IsConnected ? "Connected" : "Disconnected")
+                    </MudChip>
+                </MudChipSet>
+                <MudList T="object">
+                    <MudListItem T="object">
+                        <MudListItemText Primary="News Articles" Secondary="@_clickHouseStatus.NewsCount.ToString()" />
+                    </MudListItem>
+                    <MudListItem T="object">
+                        <MudListItemText Primary="Market Data" Secondary="@_clickHouseStatus.MarketDataCount.ToString()" />
+                    </MudListItem>
+                    <MudListItem T="object">
+                        <MudListItemText Primary="Last Update" Secondary="@_clickHouseStatus.LastUpdate.ToString("g")" />
+                    </MudListItem>
+                </MudList>
+            }
+        </MudPaper>
+    </MudItem>
+
+    <MudItem xs="12" md="6" lg="3">
+        <MudPaper Class="pa-4" Elevation="3">
+            <MudText Typo="Typo.h6" Class="mb-2">Qdrant Vector DB</MudText>
+            @if (_vectorizationStatus == null)
+            {
+                <MudProgressCircular Size="Size.Small" Indeterminate Color="Color.Primary" />
+            }
+            else
+            {
+                <MudChipSet T="object">
+                    <MudChip Color="@(_vectorizationStatus.QdrantConnected ? Color.Success : Color.Error)" 
+                             Variant="Variant.Filled">
+                        @(_vectorizationStatus.QdrantConnected ? "Connected" : "Disconnected")
+                    </MudChip>
+                </MudChipSet>
+                <MudList T="object">
+                    <MudListItem T="object">
+                        <MudListItemText Primary="Vectors" Secondary="@_vectorizationStatus.VectorCount.ToString()" />
+                    </MudListItem>
+                    <MudListItem T="object">
+                        <MudListItemText Primary="Collection" Secondary="@_vectorizationStatus.CollectionName" />
+                    </MudListItem>
+                    <MudListItem T="object">
+                        <MudListItemText Primary="Last Vectorization" Secondary="@_vectorizationStatus.LastVectorization.ToString("g")" />
+                    </MudListItem>
+                </MudList>
+            }
+        </MudPaper>
+    </MudItem>
+
+    <MudItem xs="12" md="6" lg="3">
+        <MudPaper Class="pa-4" Elevation="3">
+            <MudText Typo="Typo.h6" Class="mb-2">Agents Status</MudText>
+            @if (_agentStatus == null)
+            {
+                <MudProgressCircular Size="Size.Small" Indeterminate Color="Color.Primary" />
+            }
+            else
+            {
+                <MudList T="object">
+                    @foreach (var agent in _agentStatus.Agents)
+                    {
+                        <MudListItem T="object">
+                            <MudChipSet T="object" Class="ml-2">
+                                <MudChip Color="@(agent.IsActive ? Color.Success : Color.Default)" 
+                                         Size="Size.Small" Variant="Variant.Outlined">
+                                    @agent.Name
+                                </MudChip>
+                            </MudChipSet>
+                            <MudText Typo="Typo.caption">Processed: @agent.ProcessedRequests</MudText>
+                        </MudListItem>
+                    }
+                </MudList>
+            }
+        </MudPaper>
+    </MudItem>
+
+    <MudItem xs="12" md="6" lg="3">
+        <MudPaper Class="pa-4" Elevation="3">
+            <MudText Typo="Typo.h6" Class="mb-2">Quick Actions</MudText>
+            <MudStack Spacing="2">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" 
+                          OnClick="@(() => NavigateTo("/news-loader"))" 
+                          FullWidth="true">
+                    <MudIcon Icon="@Icons.Material.Filled.CloudDownload" Class="mr-2" />
+                    Load News
+                </MudButton>
+                <MudButton Variant="Variant.Filled" Color="Color.Secondary" 
+                          OnClick="@TriggerVectorization" 
+                          FullWidth="true"
+                          Disabled="@_isVectorizing">
+                    <MudIcon Icon="@Icons.Material.Filled.DataArray" Class="mr-2" />
+                    @(_isVectorizing ? "Vectorizing..." : "Vectorize News")
+                </MudButton>
+                <MudButton Variant="Variant.Filled" Color="Color.Info" 
+                          OnClick="@(() => NavigateTo("/agent-monitor"))" 
+                          FullWidth="true">
+                    <MudIcon Icon="@Icons.Material.Filled.MonitorHeart" Class="mr-2" />
+                    Monitor Agents
+                </MudButton>
+            </MudStack>
+        </MudPaper>
+    </MudItem>
+
+    <MudItem xs="12">
+        <MudPaper Class="pa-4" Elevation="3">
+            <MudText Typo="Typo.h6" Class="mb-2">Recent Analyses</MudText>
+            @if (_recentAnalyses == null || !_recentAnalyses.Any())
+            {
+                <MudText Typo="Typo.body2" Class="text-center py-4">No recent analyses</MudText>
+            }
+            else
+            {
+                <MudTable T="AnalysisResultDto" Items="@_recentAnalyses" Hover="true" Breakpoint="Breakpoint.Sm">
+                    <HeaderContent>
+                        <MudTh>Symbol</MudTh>
+                        <MudTh>Query</MudTh>
+                        <MudTh>Recommendation</MudTh>
+                        <MudTh>Confidence</MudTh>
+                        <MudTh>Timestamp</MudTh>
+                        <MudTh>Actions</MudTh>
+                    </HeaderContent>
+                    <RowTemplate>
+                        <MudTd DataLabel="Symbol">@context.Symbol</MudTd>
+                        <MudTd DataLabel="Query">
+                            @if (!string.IsNullOrEmpty(context.Analysis) && context.Analysis.Length > 50)
+                            {
+                                <MudTooltip Text="@context.Analysis">
+                                    <MudText Typo="Typo.body2" Class="truncate" Style="max-width: 200px;">
+                                        @context.Analysis.Substring(0, Math.Min(50, context.Analysis.Length))...
+                                    </MudText>
+                                </MudTooltip>
+                            }
+                            else
+                            {
+                                <MudText Typo="Typo.body2">@context.Analysis</MudText>
+                            }
+                        </MudTd>
+                        <MudTd DataLabel="Recommendation">
+                            <MudChip T="object" Color="@GetRecommendationColor(context.Recommendation)" 
+                                     Variant="Variant.Filled" Size="Size.Small">
+                                @context.Recommendation
+                            </MudChip>
+                        </MudTd>
+                        <MudTd DataLabel="Confidence">
+                            <MudProgressLinear Value="@context.Confidence" Color="Color.Primary" />
+                            <MudText Typo="Typo.caption">@(context.Confidence.ToString("P0"))</MudText>
+                        </MudTd>
+                        <MudTd DataLabel="Timestamp">@context.Timestamp.ToString("g")</MudTd>
+                        <MudTd DataLabel="Actions">
+                            <MudIconButton Icon="@Icons.Material.Filled.Visibility" 
+                                          OnClick="@(() => ShowAnalysisDetails(context))" 
+                                          Color="Color.Primary" Size="Size.Small" />
+                        </MudTd>
+                    </RowTemplate>
+                </MudTable>
+            }
+        </MudPaper>
+    </MudItem>
+
+    <MudItem xs="12" md="6">
+        <MudPaper Class="pa-4" Elevation="3">
+            <MudText Typo="Typo.h6" Class="mb-2">Real-time Agent Logs</MudText>
+            <MudPaper Class="pa-2" Style="max-height: 300px; overflow-y: auto;">
+                @if (!_agentLogs.Any())
+                {
+                    <MudText Typo="Typo.body2" Class="text-center py-4">Waiting for agent logs...</MudText>
+                }
+                else
+                {
+                    @foreach (var log in _agentLogs.OrderByDescending(l => l.Timestamp).Take(20))
+                    {
+                        <MudAlert Severity="@GetLogSeverity(log.Level)" Variant="Variant.Outlined" 
+                                 Class="mb-1" Dense="true">
+                            <MudText Typo="Typo.caption" Class="font-weight-bold">[@log.Timestamp.ToString("HH:mm:ss")] @log.AgentName</MudText>
+                            <MudText Typo="Typo.body2">@log.Message</MudText>
+                        </MudAlert>
+                    }
+                }
+            </MudPaper>
+        </MudPaper>
+    </MudItem>
+
+    <MudItem xs="12" md="6">
+        <MudPaper Class="pa-4" Elevation="3">
+            <MudText Typo="Typo.h6" Class="mb-2">Quick Analysis</MudText>
+            <MudStack Spacing="3">
+                <MudTextField @bind-Value="_quickSymbol" Label="Symbol" 
+                             Placeholder="e.g., AAPL" Variant="Variant.Outlined" />
+                <MudTextField @bind-Value="_quickQuery" Label="Query" 
+                             Placeholder="e.g., How are the news affecting the price?"
+                             Lines="3" Variant="Variant.Outlined" />
+                @{
+                    var isDisabled = string.IsNullOrEmpty(_quickSymbol) || _isAnalyzing;
+                }
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" 
+                          OnClick="@RunQuickAnalysis" 
+                          FullWidth="true"
+                          Disabled="@isDisabled">
+                    <MudIcon Icon="@Icons.Material.Filled.Analytics" Class="mr-2" />
+                    @(_isAnalyzing ? "Analyzing..." : "Run Analysis")
+                </MudButton>
+            </MudStack>
+        </MudPaper>
+    </MudItem>
+</MudGrid>
+
+@if (_currentAnalysisResult != null)
+{
+    <MudDialog @bind-IsVisible="_showAnalysisDialog" MaxWidth="MaxWidth.Medium">
+        <DialogContent>
+            <MudText Typo="Typo.h6">Analysis Result for @_currentAnalysisResult.Symbol</MudText>
+            <MudAlert Severity="Severity.Info" Class="my-3">
+                <strong>Recommendation:</strong> @_currentAnalysisResult.Recommendation<br />
+                <strong>Confidence:</strong> @(_currentAnalysisResult.Confidence.ToString("P0"))
+            </MudAlert>
+            <MudText Typo="Typo.body2" Class="pre-wrap">@_currentAnalysisResult.Analysis</MudText>
+        </DialogContent>
+        <DialogActions>
+            <MudButton OnClick="@(() => _showAnalysisDialog = false)">Close</MudButton>
+        </DialogActions>
+    </MudDialog>
+}
+
+@code {
+    private ClickHouseStatusDto? _clickHouseStatus;
+    private VectorizationStatusDto? _vectorizationStatus;
+    private AgentStatusDto? _agentStatus;
+    private List<AnalysisResultDto> _recentAnalyses = new();
+    private List<AgentLogMessage> _agentLogs = new();
+    
+    private string _quickSymbol = string.Empty;
+    private string _quickQuery = string.Empty;
+    private bool _isAnalyzing = false;
+    private bool _isVectorizing = false;
+    private bool _showAnalysisDialog = false;
+    private AnalysisResultDto? _currentAnalysisResult;
+    
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadDashboardData();
+        
+        // Subscribe to SignalR events
+        SignalRService.OnAgentLogMessage += HandleAgentLogMessage;
+        SignalRService.OnAnalysisProgress += HandleAnalysisProgress;
+        SignalRService.OnVectorizationProgress += HandleVectorizationProgress;
+        
+        await SignalRService.InitializeAsync();
+    }
+    
+    private async Task LoadDashboardData()
+    {
+        try
+        {
+            _clickHouseStatus = await ApiClient.GetClickHouseStatusAsync();
+            _vectorizationStatus = await ApiClient.GetVectorizationStatusAsync();
+            _agentStatus = await ApiClient.GetAgentStatusAsync();
+            
+            // Load recent analyses
+            _recentAnalyses = await ApiClient.GetRecentAnalysesAsync(10);
+            
+            StateHasChanged();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading dashboard: {ex.Message}", Severity.Error);
+        }
+    }
+    
+    private void NavigateTo(string url)
+    {
+        NavigationManager.NavigateTo(url);
+    }
+    
+    private async Task RunQuickAnalysis()
+    {
+        if (string.IsNullOrEmpty(_quickSymbol) || string.IsNullOrEmpty(_quickQuery))
+            return;
+        
+        _isAnalyzing = true;
+        
+        try
+        {
+            var result = await ApiClient.AnalyzeSymbolAsync(_quickSymbol.ToUpper(), _quickQuery);
+            _currentAnalysisResult = result;
+            _showAnalysisDialog = true;
+            
+            Snackbar.Add($"Analysis completed for {_quickSymbol}", Severity.Success);
+            
+            // Clear fields
+            _quickSymbol = string.Empty;
+            _quickQuery = string.Empty;
+            
+            // Reload recent analyses
+            await LoadDashboardData();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error during analysis: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _isAnalyzing = false;
+        }
+    }
+    
+    private async Task TriggerVectorization()
+    {
+        _isVectorizing = true;
+        
+        try
+        {
+            var success = await ApiClient.TriggerVectorizationAsync();
+            if (success)
+            {
+                Snackbar.Add("Vectorization started", Severity.Info);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error starting vectorization: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _isVectorizing = false;
+        }
+    }
+    
+    private void ShowAnalysisDetails(AnalysisResultDto analysis)
+    {
+        _currentAnalysisResult = analysis;
+        _showAnalysisDialog = true;
+    }
+    
+    private void HandleAgentLogMessage(AgentLogMessage message)
+    {
+        _agentLogs.Add(message);
+        StateHasChanged();
+    }
+    
+    private void HandleAnalysisProgress(AnalysisProgress progress)
+    {
+        // Update UI based on progress
+        StateHasChanged();
+    }
+    
+    private void HandleVectorizationProgress(VectorizationProgress progress)
+    {
+        _isVectorizing = progress.Percentage < 100;
+        StateHasChanged();
+    }
+    
+    private Color GetRecommendationColor(string recommendation)
+    {
+        return recommendation.ToUpper() switch
+        {
+            "BUY" => Color.Success,
+            "SELL" => Color.Error,
+            "HOLD" => Color.Warning,
+            _ => Color.Default
+        };
+    }
+    
+    private Severity GetLogSeverity(string level)
+    {
+        return level.ToUpper() switch
+        {
+            "ERROR" => Severity.Error,
+            "WARNING" => Severity.Warning,
+            "INFO" => Severity.Info,
+            _ => Severity.Normal
+        };
+    }
+}

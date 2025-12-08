@@ -1,119 +1,72 @@
 version: '3.8'
 
 services:
-  # Базы данных
   redis:
-    image: redis:7-alpine
+    image: redis
     ports:
       - "6379:6379"
     volumes:
       - redis_data:/data
     command: redis-server --appendonly yes
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-    networks:
-      - financial-network
 
   clickhouse:
     image: clickhouse/clickhouse-server:latest
+    container_name: clickhouse-server
     ports:
       - "8123:8123"
       - "9000:9000"
-    volumes:
-      - clickhouse_data:/var/lib/clickhouse
-      - ./scripts/clickhouse/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - "9004:9004"  # Для interserver HTTP порта
+      - "9009:9009"  # Для сервисного порта
     environment:
       CLICKHOUSE_DB: financial_data
       CLICKHOUSE_USER: admin
-      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-admin123}
+      CLICKHOUSE_PASSWORD: admin123
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
     healthcheck:
       test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8123/ping"]
       interval: 30s
       timeout: 10s
-      retries: 3
+      retries: 5
+      start_period: 40s
     networks:
       - financial-network
 
-  # Сервис эмбеддингов
-  embedding-service:
+  qdrant:
+    image: qdrant/qdrant:latest
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+  
+  app:
     build:
-      context: ./docker/embedding-service
+      context: .
       dockerfile: Dockerfile
     ports:
-      - "8000:8000"
-    environment:
-      - PYTHONUNBUFFERED=1
-      - TRANSFORMERS_CACHE=/app/models
-      - HF_HOME=/app/models
-    volumes:
-      - embedding_models:/app/models
-    deploy:
-      resources:
-        reservations:
-          memory: 4G
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-    networks:
-      - financial-network
-
-  # Основное API приложение
-  api:
-    build:
-      context: .
-      dockerfile: Dockerfile.api
-    ports:
-      - "8080:8080"
+      - "5000:8080"
+      - "5001:8081"
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
-      - ConnectionStrings__Redis=redis:6379
-      - ConnectionStrings__ClickHouse=Host=clickhouse;Port=9000;Username=admin;Password=${CLICKHOUSE_PASSWORD:-admin123};Database=financial_data
-      - ConnectionStrings__DefaultConnection=Data Source=/app/data/financial.db
-      - OpenAI__ApiKey=${OPENAI_API_KEY}
-      - OpenAI__Model=gpt-4-turbo-preview
-      - EmbeddingService__BaseUrl=http://embedding-service:8000
-      - EmbeddingService__Model=all-MiniLM-L6-v2
-      - AlphaVantage__ApiKey=${ALPHA_VANTAGE_API_KEY}
-    volumes:
-      - api_data:/app/data
-    depends_on:
-      redis:
-        condition: service_healthy
-      clickhouse:
-        condition: service_healthy
-      embedding-service:
-        condition: service_healthy
-    networks:
-      - financial-network
-
-  # Worker для фоновых задач
-  worker:
-    build:
-      context: .
-      dockerfile: Dockerfile.worker
-    environment:
-      - ASPNETCORE_ENVIRONMENT=Production
-      - ConnectionStrings__Redis=redis:6379
-      - ConnectionStrings__ClickHouse=Host=clickhouse;Port=9000;Username=admin;Password=${CLICKHOUSE_PASSWORD:-admin123};Database=financial_data
-      - OpenAI__ApiKey=${OPENAI_API_KEY}
+      - ConnectionStrings__Redis=redis:6379,allowAdmin=true,connectTimeout=5000,syncTimeout=5000,abortConnect=false
+      - ConnectionStrings__ClickHouse=Host=clickhouse;Port=9000;Username=admin;Password=admin123;Database=financial_data
+      - Qdrant__Host=qdrant
+      - Qdrant__Port=6334
       - AlphaVantage__ApiKey=${ALPHA_VANTAGE_API_KEY}
     depends_on:
       - redis
       - clickhouse
+      - qdrant
+    volumes:
+      - ./FinancialNewsAnalyzer.Api/wwwroot:/app/wwwroot
+      - ./logs:/app/logs
     networks:
       - financial-network
+    restart: unless-stopped
 
 volumes:
   redis_data:
   clickhouse_data:
-  embedding_models:
-  api_data:
-
-networks:
-  financial-network:
-    driver: bridge
+  qdrant_data:

@@ -1,0 +1,48 @@
+﻿/* Основные стили */
+.truncate {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.pre-wrap {
+    white-space: pre-wrap;
+    word-wrap: break-word;
+}
+
+/* Отступы для компонентов */
+.pa-4 {
+    padding: 1.5rem !important;
+}
+
+.ml-2 {
+    margin-left: 0.5rem !important;
+}
+
+.mb-2 {
+    margin-bottom: 0.5rem !important;
+}
+
+.mb-4 {
+    margin-bottom: 1.5rem !important;
+}
+
+.py-4 {
+    padding-top: 1.5rem !important;
+    padding-bottom: 1.5rem !important;
+}
+
+/* Выравнивание текста */
+.text-center {
+    text-align: center !important;
+}
+
+/* Тени для карточек */
+.elevation-3 {
+    box-shadow: 0 3px 6px rgba(0,0,0,0.16), 0 3px 6px rgba(0,0,0,0.23) !important;
+}
+
+/* Кастомные стили для таблиц */
+.mud-table-cell {
+    vertical-align: middle !important;
+}

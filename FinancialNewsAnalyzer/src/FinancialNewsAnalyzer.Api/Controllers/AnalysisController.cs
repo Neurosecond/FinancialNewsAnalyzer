@@ -1,4 +1,5 @@
-﻿using FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Application.Common.Interfaces;
+﻿using FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Api.Services;
+using FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Application.Common.Interfaces;
 using FinancialNewsAnalyzer.src.FinancialNewsAnalyzer.Domain.Agents;
 using Microsoft.AspNetCore.Mvc;
 using System.ComponentModel.DataAnnotations;
@@ -12,15 +13,18 @@ public class AnalysisController : ControllerBase
     private readonly IMetaAgent _metaAgent;
     private readonly IHistoryRepository _historyRepository;
     private readonly ILogger<AnalysisController> _logger;
+    private readonly ApiClient _apiClient; // Для сохранения истории
 
     public AnalysisController(
         IMetaAgent metaAgent,
         IHistoryRepository historyRepository,
-        ILogger<AnalysisController> logger)
+        ILogger<AnalysisController> logger,
+        ApiClient apiClient)
     {
         _metaAgent = metaAgent ?? throw new ArgumentNullException(nameof(metaAgent));
         _historyRepository = historyRepository ?? throw new ArgumentNullException(nameof(historyRepository));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _apiClient = apiClient;
     }
 
     /// <summary>
@@ -81,6 +85,9 @@ public class AnalysisController : ControllerBase
                 "Analysis completed. RequestId: {RequestId}, Recommendation: {Recommendation}",
                 agentRequest.RequestId,
                 analysisResponse.Recommendation);
+
+            // Сохраняем в историю через статический список (или базу данных)
+            await SaveAnalysisToHistoryAsync(analysisResponse);
 
             return Ok(analysisResponse);
         }
@@ -205,9 +212,54 @@ public class AnalysisController : ControllerBase
             });
         }
     }
+
+    /// <summary>
+    /// Получает последние анализы
+    /// </summary>
+    [HttpGet("recent")]
+    [ProducesResponseType(typeof(List<AnalysisResponse>), StatusCodes.Status200OK)]
+    public IActionResult GetRecentAnalyses([FromQuery] int limit = 10)
+    {
+        try
+        {
+            var recentAnalyses = _analysisHistory
+                .OrderByDescending(a => a.Timestamp)
+                .Take(limit)
+                .ToList();
+
+            return Ok(recentAnalyses);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error getting recent analyses");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    private static readonly List<AnalysisResponse> _analysisHistory = new();
+
+    private async Task SaveAnalysisToHistoryAsync(AnalysisResponse analysis)
+    {
+        try
+        {
+            _analysisHistory.Add(analysis);
+
+            // Keep only last 1000 analyses to prevent memory issues
+            if (_analysisHistory.Count > 1000)
+            {
+                _analysisHistory.RemoveRange(0, _analysisHistory.Count - 1000);
+            }
+
+            _logger.LogInformation("Added analysis to history for {Symbol}", analysis.Symbol);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error saving analysis to history");
+        }
+    }
 }
 
-// DTO классы
+// DTO классы (должны быть в этом же файле или в отдельном)
 public class AnalysisRequest
 {
     [Required]
